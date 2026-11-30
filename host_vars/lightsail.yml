@@ -1,0 +1,20 @@
+# AWS Lightsail, 8 GiB of RAM.
+user: ec2-user
+home: /home/ec2-user
+hostname: rex-freebsd
+arc_max: "1073741824"   # 1 GiB for the ZFS ARC
+
+ssh_keys:
+  - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDNEL3NoMYABNw5vAeAT6DrQ+gatzCdOjQFvSN8p+xXGqPnoz820mTrly/iYAUg2bxqTfD2BQqCVcd+Tem+pbn6Z/eYLHy46OoqpEaSmsQLgIkO8FfEAZg3rxMTeG5cQ3hA0tQlA9gT6GYpKnH4JOIDJt6tx0WqWTCWisd/5iHdSLSfDxAStIffDPEMVleROTN5h6Ee0LSroHy2ajgX+QFpxC4kXPysYVnEIOvCmdMQZo51/IUrJfdm46g1jSaKHuX+koMklt48mJm9mjIkyrrH1gefb9wSGUAJctUF0t1uMLnNUVYNEsdkejalO5NhkQowthw02AtQQtV9ZZuMlXFl LightsailDefaultKeyPair
+
+# The cloud image's own packages: kept, but not installed by the playbook.
+image_packages:
+  - devel/py-awscli
+  - net/isc-dhcp44-client
+  - ports-mgmt/pkg
+  - sysutils/amazon-ssm-agent
+  - sysutils/amazon-ssm-plugin
+  - sysutils/ebsnvme-id
+  - sysutils/ec2-scripts
+  - sysutils/firstboot-pkg-upgrade
+  - sysutils/firstboot-pkgs

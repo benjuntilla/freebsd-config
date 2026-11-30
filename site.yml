@@ -1,0 +1,184 @@
+# Run from your own machine:  ansible-playbook site.yml [--check --diff]
+- name: FreeBSD server
+  hosts: all
+  vars_files: [vars.yml]
+  vars:
+    rclone_job: >-
+      /usr/local/bin/rclone mount dropbox: {{ home }}/Dropbox
+      --vfs-cache-mode full --vfs-cache-max-age 8760h --daemon
+      --log-file {{ home }}/.local/state/rclone-mount.log --log-level NOTICE
+
+  tasks:
+    # ---- system ----------------------------------------------------------
+    - name: Rex package repository
+      become: true
+      ansible.builtin.copy:
+        src: "etc/pkg/{{ item }}"
+        dest: "/usr/local/etc/pkg/{{ item }}"
+        mode: "0644"
+      loop: [repos/rex.conf, fingerprints/rex/trusted/rex]
+
+    - name: Packages
+      become: true
+      community.general.pkgng:
+        name: "{{ packages }}"
+        state: present
+
+    - name: python3 is Python 3.11
+      become: true
+      ansible.builtin.file:
+        src: /usr/local/bin/python3.11
+        dest: /usr/local/bin/python3
+        state: link
+
+    - name: Read installed packages
+      ansible.builtin.command: pkg query -a '%a %o %n %R'
+      register: installed
+      changed_when: false
+      check_mode: false
+
+    - name: Sort them
+      ansible.builtin.set_fact:
+        # automatic packages that are listed, and explicit ones that aren't
+        listed_auto: >-
+          {{ installed.stdout_lines | map('split') | selectattr(0, 'eq', '1')
+             | selectattr(1, 'in', packages + image_packages) | map(attribute=2) | list }}
+        unlisted: >-
+          {{ installed.stdout_lines | map('split') | selectattr(0, 'eq', '0')
+             | selectattr(3, 'in', prune_repos) | rejectattr(1, 'in', packages + image_packages)
+             | map(attribute=2) | list }}
+
+    - name: Mark listed packages explicit
+      become: true
+      ansible.builtin.command: pkg set -y -A 0 {{ listed_auto | join(' ') }}
+      when: listed_auto | length > 0
+
+    - name: Mark unlisted ones automatic, so autoremove keeps any a listed package needs
+      become: true
+      ansible.builtin.command: pkg set -y -A 1 {{ unlisted | join(' ') }}
+      when: unlisted | length > 0
+
+    - name: Remove packages nothing needs
+      become: true
+      ansible.builtin.command: pkg autoremove -y
+      register: autoremove
+      changed_when: "'Deinstalling' in autoremove.stdout"
+      when: not ansible_check_mode
+
+    - name: rc.conf
+      become: true
+      community.general.sysrc:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+      loop: "{{ rc_conf | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: loader.conf
+      become: true
+      ansible.builtin.lineinfile:
+        path: /boot/loader.conf
+        regexp: '^{{ item.key | regex_escape }}='
+        line: '{{ item.key }}="{{ item.value }}"'
+      loop: "{{ loader_conf | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: ZFS datasets
+      become: true
+      community.general.zfs:
+        name: "{{ item.name }}"
+        state: present
+        extra_zfs_properties: "{{ item.props }}"
+      loop: "{{ zfs_datasets }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: ssh keys (the home dataset hides whatever was in the home directory before)
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.ssh/authorized_keys"
+        line: "{{ item }}"
+        create: true
+        mode: "0600"
+      loop: "{{ ssh_keys }}"
+      loop_control: { label: "{{ item.split() | last }}" }
+
+    - name: ZFS snapshot rights for {{ user }}
+      become: true
+      ansible.builtin.command: zfs allow -u {{ user }} {{ zfs_user_allow }} data
+      changed_when: false
+
+    - name: ZFS auto-snapshots
+      become: true
+      ansible.builtin.copy:
+        src: etc/cron.d/zfs-auto-snapshot
+        dest: /usr/local/etc/cron.d/zfs-auto-snapshot
+        mode: "0644"
+
+    # ---- home: guix-config, then this repo on top ------------------------
+    - name: Clone guix-config and freebsd-config
+      ansible.builtin.git:
+        repo: "https://github.com/benjuntilla/{{ item | basename }}.git"
+        dest: "{{ item }}"
+        update: false
+      loop: ["{{ guix_config }}", "{{ freebsd_config }}"]
+
+    - name: Update them (fails instead of overwriting local work)
+      ansible.builtin.command: git -C {{ item }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+      loop: ["{{ guix_config }}", "{{ freebsd_config }}"]
+
+    - name: Directories for the links
+      ansible.builtin.file:
+        path: "{{ home }}/{{ item | dirname }}"
+        state: directory
+      loop: "{{ guix_links + (lookup('community.general.filetree', 'home/', wantlist=true)
+                | selectattr('state', 'eq', 'file') | map(attribute='path') | list) }}"
+
+    - name: Link guix-config dotfiles
+      ansible.builtin.file:
+        src: "{{ guix_config }}/home/dotfiles/{{ item }}"
+        dest: "{{ home }}/{{ item }}"
+        state: link
+      loop: "{{ guix_links }}"
+
+    - name: Link this repo's files on top
+      ansible.builtin.file:
+        src: "{{ freebsd_config }}/home/{{ item.path }}"
+        dest: "{{ home }}/{{ item.path }}"
+        state: link
+        force: true   # this repo owns these paths
+      loop: "{{ lookup('community.general.filetree', 'home/', wantlist=true) | selectattr('state', 'eq', 'file') }}"
+      loop_control: { label: "{{ item.path }}" }
+
+    # ---- signing guix-config commits through the forwarded agent ----------
+    - name: Allowed signers
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.ssh/allowed_signers"
+        line: "{{ signing.email }} {{ signing.pubkey }}"
+        create: true
+        mode: "0644"
+
+    - name: guix-config signs every commit
+      community.general.git_config:
+        scope: local
+        repo: "{{ guix_config }}"
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+      loop: "{{ settings | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+      vars:
+        settings:
+          user.name: "{{ signing.name }}"
+          user.email: "{{ signing.email }}"
+          gpg.format: ssh
+          user.signingkey: "key::{{ signing.pubkey }}"
+          commit.gpgsign: "true"
+          tag.gpgsign: "true"
+          gpg.ssh.program: "{{ home }}/.local/bin/ssh-keygen-forwarded"
+          gpg.ssh.allowedSignersFile: "{{ home }}/.ssh/allowed_signers"
+
+    # ---- user crontab (entries Ansible didn't add are left alone) ---------
+    - name: Mount Dropbox at boot
+      ansible.builtin.cron:
+        name: rclone dropbox mount
+        special_time: reboot
+        job: "{{ rclone_job }}"

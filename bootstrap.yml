@@ -1,0 +1,22 @@
+# Run once on a new server, as root:  ansible-playbook bootstrap.yml -e ansible_user=root
+# (or as a user that can already become root:  ansible-playbook bootstrap.yml -b)
+# Installs what site.yml needs to run: Python, doas, and the user with your ssh keys.
+- name: Bootstrap
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Python, doas, and the user
+      ansible.builtin.raw: |
+        set -e
+        export ASSUME_ALWAYS_YES=yes
+        pkg info -e python311 || pkg install python311
+        pkg info -e doas || pkg install doas
+        echo 'permit nopass :wheel' > /usr/local/etc/doas.conf
+        id {{ user }} >/dev/null 2>&1 || pw useradd -n {{ user }} -d {{ home }} -m -s /bin/sh
+        pw groupmod wheel -m {{ user }}
+        install -d -m 700 -o {{ user }} -g {{ user }} {{ home }}/.ssh
+        k={{ home }}/.ssh/authorized_keys
+        touch $k
+        for key in {{ ssh_keys | map('quote') | join(' ') }}; do grep -qxF "$key" $k || printf '%s\n' "$key" >> $k; done
+        chown {{ user }}:{{ user }} $k
+        chmod 600 $k

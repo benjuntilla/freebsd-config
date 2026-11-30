@@ -1,0 +1,101 @@
+# Per-host values (user, home, hostname, arc_max, ssh_keys, image_packages) are
+# in host_vars/<host>.yml.
+guix_config: "{{ home }}/src/guix-config"
+freebsd_config: "{{ home }}/src/freebsd-config"
+
+# Explicitly installed packages. Any other explicitly installed package from
+# a repository in prune_repos is removed, unless it's in image_packages.
+# Packages from other repositories, such as the base system, are left alone.
+packages:
+  - devel/cmake
+  - devel/emacs-lsp-booster
+  - devel/gh
+  - devel/git
+  - devel/libvterm
+  - devel/pkgconf
+  - devel/selene
+  - devel/stylua
+  - editors/emacs
+  - editors/helix
+  - editors/vim
+  - emulators/linux_base-rl9   # Linux binaries in ~/.local (aws CLI v2)
+  - filesystems/zfstools
+  - lang/bun
+  - lang/python311
+  - misc/claude-code
+  - multimedia/ffmpeg
+  - net/rclone
+  - net/rsync
+  - security/doas
+  - security/tailscale
+  - shells/bash
+  - shells/fish
+  - superlogical/rex
+  - sysutils/bottom
+  - sysutils/coreutils
+  - sysutils/fd
+  - sysutils/lsof
+  - sysutils/tmux
+  - textproc/jq
+  - textproc/tree-sitter-grammars
+  - www/chromium
+  - www/npm-node24
+  - x11-fonts/liberation-fonts-ttf
+
+prune_repos: [FreeBSD-ports, rex]
+
+# /etc/rc.conf entries this repo owns. The cloud image's own (ec2_*, firstboot,
+# networking) are left alone.
+rc_conf:
+  hostname: "{{ hostname }}"
+  zfs_enable: "YES"
+  linux_enable: "YES"
+  kld_list: fusefs
+  tailscaled_enable: "NO"   # Rex runs its own Tailscale node (rex_flags)
+  rex_enable: "YES"
+  rex_flags: --tailscale
+  rex_user: "{{ user }}"
+  rex_group: "{{ user }}"
+  rex_state_dir: "{{ home }}/.local/state/rex"
+  rex_runtime_dir: "{{ home }}/.local/state/rex/run"
+
+# /boot/loader.conf entries this repo owns.
+loader_conf:
+  zfs_load: "YES"
+  vfs.zfs.arc.max: "{{ arc_max }}"
+
+# The pool "data" (a separate disk) must exist already: creating a pool isn't
+# automated. These datasets and properties are kept in place.
+zfs_datasets:
+  - name: data
+    props: { mountpoint: none, compression: zstd, atime: "off", xattr: sa, "com.sun:auto-snapshot": "true" }
+  - name: data/home
+    props: { mountpoint: "{{ home }}" }
+  - name: data/src
+    props: { mountpoint: "{{ home }}/src" }
+  - name: data/pi
+    props: { mountpoint: "{{ home }}/.pi" }
+zfs_user_allow: snapshot,diff,hold,release,send
+
+# The layer: files from guix-config's home/dotfiles linked into ~. Files under
+# this repo's home/ are linked on top, and win.
+guix_links:
+  - .pi/agent/mcp.json
+  - .pi/agent/multipass-router.json
+  - .pi/agent/extensions/discord-inbound.ts
+  - .pi/agent/extensions/multipass-router.ts
+  - .pi/agent/extensions/reload-runtime.ts
+  - .pi/agent/extensions/schedule-status.ts
+  - .pi/agent/extensions/schedule-transcript.ts
+  - .config/emacs/early-init.el
+  - .config/emacs/init.el
+  - .config/emacs/config.org
+  - .config/emacs/templates
+
+# Commits to guix-config on the server are signed with my laptop's key,
+# reached through the forwarded ssh-agent (home/.local/bin/ssh-keygen-forwarded).
+# This is a public key.
+signing:
+  name: Ben Juntilla
+  email: ben@benjuntilla.com
+  pubkey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKHJft8aSMTPEFXVHVwUuLdmKwq0Ic6s54OzyjbeQzv
