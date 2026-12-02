@@ -83,6 +83,7 @@ guix_links:
   - .pi/agent/mcp.json
   - .pi/agent/multipass-router.json
   - .pi/agent/pi-goal.json
+  - .pi/agent/extensions/ask-timeout.ts
   - .pi/agent/extensions/discord-inbound.ts
   - .pi/agent/extensions/multipass-router.ts
   - .pi/agent/extensions/reload-runtime.ts
