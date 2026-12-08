@@ -1,0 +1,4 @@
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+# every 15 min, kept 48 h; daily, kept 2 weeks
+*/15 * * * * root /usr/local/sbin/zfs-auto-snapshot frequent 192
+7 0 * * *    root /usr/local/sbin/zfs-auto-snapshot daily 14

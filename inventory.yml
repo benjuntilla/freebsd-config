@@ -1,0 +1,161 @@
+all:
+  hosts:
+    lightsail:
+      user: ec2-user
+      home: /home/ec2-user
+      hostname: rex-freebsd
+      arc_max: "1073741824"   # 1 GiB of 8 GiB RAM
+
+      zfs_root: data
+      rex_state_dir: /home/ec2-user/.local/state/rex
+      rex_runtime_dir: /home/ec2-user/.local/state/rex/run
+
+      ssh_keys:
+        - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDNEL3NoMYABNw5vAeAT6DrQ+gatzCdOjQFvSN8p+xXGqPnoz820mTrly/iYAUg2bxqTfD2BQqCVcd+Tem+pbn6Z/eYLHy46OoqpEaSmsQLgIkO8FfEAZg3rxMTeG5cQ3hA0tQlA9gT6GYpKnH4JOIDJt6tx0WqWTCWisd/5iHdSLSfDxAStIffDPEMVleROTN5h6Ee0LSroHy2ajgX+QFpxC4kXPysYVnEIOvCmdMQZo51/IUrJfdm46g1jSaKHuX+koMklt48mJm9mjIkyrrH1gefb9wSGUAJctUF0t1uMLnNUVYNEsdkejalO5NhkQowthw02AtQQtV9ZZuMlXFl LightsailDefaultKeyPair
+
+      image_packages:
+        - devel/py-awscli
+        - net/isc-dhcp44-client
+        - ports-mgmt/pkg
+        - sysutils/amazon-ssm-agent
+        - sysutils/amazon-ssm-plugin
+        - sysutils/ebsnvme-id
+        - sysutils/ec2-scripts
+        - sysutils/firstboot-pkg-upgrade
+        - sysutils/firstboot-pkgs
+
+    ovh-gb:
+      user: ben
+      home: /home/ben
+      hostname: rex-ovh-gb
+      arc_max: "2147483648"   # 2 GiB of 12 GiB RAM
+
+      zfs_root: zroot/data    # the image's only pool
+      rex_state_dir: /var/db/rex
+      rex_runtime_dir: /var/run/rex
+
+      ssh_keys:
+        - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKHJft8aSMTPEFXVHVwUuLdmKwq0Ic6s54OzyjbeQzv /Users/benjuntilla/.ssh/id_ed25519
+
+      image_packages:
+        - emulators/qemu
+        - ports-mgmt/pkg
+        - sysutils/firstboot-freebsd-update
+  vars:
+    guix_config: "{{ home }}/src/guix-config"
+    freebsd_config: "{{ home }}/src/freebsd-config"
+
+    # Any other explicitly installed package from prune_repos is removed, unless
+    # it's in the host's image_packages.
+    packages:
+      - audio/alsa-lib
+      - audio/linux-rl9-alsa-lib
+      - base/FreeBSD-set-devel
+      - devel/cmake
+      - devel/emacs-lsp-booster
+      - devel/gh
+      - devel/git
+      - devel/libvterm
+      - devel/linux-rl9-systemd-libs
+      - devel/pkgconf
+      - devel/selene
+      - devel/stylua
+      - devel/uv
+      - editors/emacs
+      - editors/helix
+      - editors/vim
+      - emulators/linux_base-rl9   # Linux binaries in ~/.local (aws CLI v2, terminal-browser)
+      - filesystems/zfstools
+      - graphics/linux-rl9-dri
+      - lang/bun
+      - lang/python311
+      - lang/rust
+      - misc/claude-code
+      - multimedia/ffmpeg
+      - net/rclone
+      - net/rsync
+      - print/linux-rl9-cups-libs
+      - security/doas
+      - security/linux-rl9-nss
+      - security/tailscale
+      - shells/bash
+      - shells/fish
+      - superlogical/rex
+      - sysutils/bottom
+      - sysutils/coreutils
+      - sysutils/fd
+      - sysutils/glow
+      - sysutils/lsof
+      - sysutils/tmux
+      - textproc/jq
+      - textproc/sd
+      - textproc/tree-sitter-grammars
+      - www/amfora
+      - www/chromium
+      - www/npm-node24
+      - x11-fonts/liberation-fonts-ttf
+      - x11-toolkits/linux-rl9-gtk3
+      - x11/linux-rl9-libxkbcommon
+
+    prune_repos: [FreeBSD-ports, rex]
+
+    bun_packages:
+      - "@earendil-works/pi-coding-agent"
+      - "@tobilu/qmd"
+
+    rc_conf:
+      hostname: "{{ hostname }}"
+      zfs_enable: "YES"
+      linux_enable: "YES"
+      kld_list: fusefs
+      tailscaled_enable: "NO"   # Rex runs its own Tailscale node (rex_flags)
+      rex_enable: "YES"
+      rex_flags: --tailscale
+      rex_user: "{{ user }}"
+      rex_group: "{{ user }}"
+      rex_state_dir: "{{ rex_state_dir }}"
+      rex_runtime_dir: "{{ rex_runtime_dir }}"
+
+    loader_conf:
+      zfs_load: "YES"
+      vfs.zfs.arc.max: "{{ arc_max }}"
+
+    zfs_datasets:
+      - name: "{{ zfs_root }}"
+        props: { mountpoint: none, compression: zstd, atime: "off", xattr: sa, "com.sun:auto-snapshot": "true" }
+      - name: "{{ zfs_root }}/home"
+        props: { mountpoint: "{{ home }}" }
+      - name: "{{ zfs_root }}/src"
+        props: { mountpoint: "{{ home }}/src" }
+      - name: "{{ zfs_root }}/pi"
+        props: { mountpoint: "{{ home }}/.pi" }
+    zfs_user_allow: snapshot,diff,hold,release,send
+
+    guix_links:
+      - .pi/agent/ask.json
+      - .pi/agent/mcp.json
+      - .pi/agent/models.json
+      - .pi/agent/multipass-router.json
+      - .pi/agent/pi-goal.json
+      - .pi/agent/pi-vcc-config.json
+      - .pi/agent/agents/reader.md
+      - .pi/agent/agents/writer.md
+      - .pi/agent/agents/support/opencode-console-subagent.ts
+      - .pi/agent/extensions/ask-timeout.ts
+      - .pi/agent/extensions/discord-inbound.ts
+      - .pi/agent/extensions/multipass-router.ts
+      - .pi/agent/extensions/reload-runtime.ts
+      - .pi/agent/extensions/schedule-status.ts
+      - .pi/agent/extensions/schedule-transcript.ts
+      - .pi/agent/extensions/subagent/config.json
+      - .pi/agent/skills/artifact-preview
+      - .local/bin/rex-preview
+      - .config/emacs/early-init.el
+      - .config/emacs/init.el
+      - .config/emacs/config.org
+      - .config/emacs/templates
+
+    signing:
+      name: Ben Juntilla
+      email: ben@benjuntilla.com
+      pubkey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKHJft8aSMTPEFXVHVwUuLdmKwq0Ic6s54OzyjbeQzv

@@ -1,0 +1,320 @@
+- name: FreeBSD server
+  hosts: all
+  vars:
+    rclone_job: >-
+      /usr/local/bin/rclone mount dropbox: {{ home }}/Dropbox
+      --vfs-cache-mode full --vfs-cache-max-age 8760h --daemon
+      --log-file {{ home }}/.local/state/rclone-mount.log --log-level NOTICE
+
+  tasks:
+    - name: Package repositories
+      become: true
+      ansible.builtin.copy:
+        src: "etc/pkg/{{ item }}"
+        dest: "/usr/local/etc/pkg/{{ item }}"
+        mode: "0644"
+      loop: [repos/latest.conf, repos/rex.conf, fingerprints/rex/trusted/rex]
+
+    - name: Enable Linuxulator before installing linux_base-rl9
+      become: true
+      ansible.builtin.shell: kldstat -qn linux64 || (kldload linux64 && echo loaded)
+      register: kld_linux64
+      changed_when: "'loaded' in kld_linux64.stdout"
+
+    - name: Packages
+      become: true
+      community.general.pkgng:
+        name: "{{ packages }}"
+        state: present
+
+    - name: Keep Rex up to date
+      become: true
+      community.general.pkgng:
+        name: superlogical/rex
+        state: latest
+      register: rex_pkg
+
+    - name: The running Rex server needs a restart
+      ansible.builtin.debug:
+        msg: Rex was upgraded. `doas service rex restart` starts the new one; it ends the sessions the server is running.
+      when: rex_pkg.changed
+
+    - name: python3 is Python 3.11
+      become: true
+      ansible.builtin.file:
+        src: /usr/local/bin/python3.11
+        dest: /usr/local/bin/python3
+        state: link
+
+    - name: Read installed packages
+      ansible.builtin.command: pkg query -a '%a %o %n %R'
+      register: installed
+      changed_when: false
+      check_mode: false
+
+    - name: Sort them
+      ansible.builtin.set_fact:
+        listed_auto: >-
+          {{ installed.stdout_lines | map('split') | selectattr(0, 'eq', '1')
+             | selectattr(1, 'in', packages + image_packages) | map(attribute=2) | list }}
+        unlisted: >-
+          {{ installed.stdout_lines | map('split') | selectattr(0, 'eq', '0')
+             | selectattr(3, 'in', prune_repos) | rejectattr(1, 'in', packages + image_packages)
+             | map(attribute=2) | list }}
+
+    - name: Mark listed packages explicit
+      become: true
+      ansible.builtin.command: pkg set -y -A 0 {{ listed_auto | join(' ') }}
+      when: listed_auto | length > 0
+
+    - name: Mark unlisted ones automatic, so autoremove keeps any a listed package needs
+      become: true
+      ansible.builtin.command: pkg set -y -A 1 {{ unlisted | join(' ') }}
+      when: unlisted | length > 0
+
+    - name: Remove packages nothing needs
+      become: true
+      ansible.builtin.command: pkg autoremove -y
+      register: autoremove
+      changed_when: "'Deinstalling' in autoremove.stdout"
+      when: not ansible_check_mode
+
+    - name: rc.conf
+      become: true
+      community.general.sysrc:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+      loop: "{{ rc_conf | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: loader.conf
+      become: true
+      ansible.builtin.lineinfile:
+        path: /boot/loader.conf
+        regexp: '^{{ item.key | regex_escape }}='
+        line: '{{ item.key }}="{{ item.value }}"'
+      loop: "{{ loader_conf | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: ZFS datasets
+      become: true
+      community.general.zfs:
+        name: "{{ item.name }}"
+        state: present
+        extra_zfs_properties: "{{ item.props }}"
+      loop: "{{ zfs_datasets }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Dataset mountpoint ownership
+      become: true
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ user }}"
+        group: "{{ user }}"
+      loop: ["{{ home }}", "{{ home }}/src", "{{ home }}/.pi"]
+
+    - name: ssh directory
+      ansible.builtin.file:
+        path: "{{ home }}/.ssh"
+        state: directory
+        mode: "0700"
+
+    - name: ssh keys (the home dataset hides whatever was in the home directory before)
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.ssh/authorized_keys"
+        line: "{{ item }}"
+        create: true
+        mode: "0600"
+      loop: "{{ ssh_keys }}"
+      loop_control: { label: "{{ item.split() | last }}" }
+
+    - name: ZFS snapshot rights for {{ user }}
+      become: true
+      ansible.builtin.command: zfs allow -u {{ user }} {{ zfs_user_allow }} {{ zfs_root }}
+      changed_when: false
+
+    - name: cron.d directory
+      become: true
+      ansible.builtin.file:
+        path: /usr/local/etc/cron.d
+        state: directory
+        mode: "0755"
+
+    - name: ZFS auto-snapshots
+      become: true
+      ansible.builtin.copy:
+        src: etc/cron.d/zfs-auto-snapshot
+        dest: /usr/local/etc/cron.d/zfs-auto-snapshot
+        mode: "0644"
+
+    - name: Clone guix-config and freebsd-config
+      ansible.builtin.git:
+        repo: "https://github.com/benjuntilla/{{ item | basename }}.git"
+        dest: "{{ item }}"
+        update: false
+      loop: ["{{ guix_config }}", "{{ freebsd_config }}"]
+
+    - name: Update them (fails instead of overwriting local work)
+      ansible.builtin.command: git -C {{ item }} pull --ff-only
+      register: pull
+      changed_when: "'Already up to date' not in pull.stdout"
+      loop: ["{{ guix_config }}", "{{ freebsd_config }}"]
+
+    - name: Directories for the links
+      ansible.builtin.file:
+        path: "{{ home }}/{{ item }}"
+        state: directory
+      loop: "{{ (guix_links + (lookup('community.general.filetree', 'home/', wantlist=true)
+                | selectattr('state', 'eq', 'file') | map(attribute='path') | list))
+                | map('dirname') | unique | list }}"
+
+    - name: Link guix-config dotfiles
+      ansible.builtin.file:
+        src: "{{ guix_config }}/home/dotfiles/{{ item }}"
+        dest: "{{ home }}/{{ item }}"
+        state: link
+      loop: "{{ guix_links }}"
+
+    - name: Link this repo's files on top
+      ansible.builtin.file:
+        src: "{{ freebsd_config }}/home/{{ item.path }}"
+        dest: "{{ home }}/{{ item.path }}"
+        state: link
+        force: true
+      loop: "{{ lookup('community.general.filetree', 'home/', wantlist=true) | selectattr('state', 'eq', 'file') }}"
+      loop_control: { label: "{{ item.path }}" }
+
+    - name: Rex routes this machine's tailnet connections
+      ansible.builtin.command: "{{ home }}/.local/bin/rex-tailnet-outbound {{ rex_runtime_dir }}/server.sock"
+      register: rex_outbound
+      changed_when: "'enabled' in rex_outbound.stdout"
+
+    - name: Seed per-machine Pi settings.json from guix-config
+      ansible.builtin.copy:
+        src: "{{ guix_config }}/home/dotfiles/.pi/agent/settings.json"
+        dest: "{{ home }}/.pi/agent/settings.json"
+        remote_src: true
+        force: false
+        mode: "0644"
+
+    - name: Seed per-machine Pi trust.json
+      ansible.builtin.copy:
+        content: "{{ {home ~ '/src': true} | to_nice_json }}\n"
+        dest: "{{ home }}/.pi/agent/trust.json"
+        force: false
+        mode: "0644"
+
+    - name: Allowed signers
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.ssh/allowed_signers"
+        line: "{{ signing.email }} {{ signing.pubkey }}"
+        create: true
+        mode: "0644"
+
+    - name: guix-config signs every commit
+      community.general.git_config:
+        scope: local
+        repo: "{{ guix_config }}"
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+      loop: "{{ settings | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+      vars:
+        settings:
+          user.name: "{{ signing.name }}"
+          user.email: "{{ signing.email }}"
+          gpg.format: ssh
+          user.signingkey: "key::{{ signing.pubkey }}"
+          commit.gpgsign: "true"
+          tag.gpgsign: "true"
+          gpg.ssh.program: "{{ home }}/.local/bin/ssh-keygen-forwarded"
+          gpg.ssh.allowedSignersFile: "{{ home }}/.ssh/allowed_signers"
+
+    - name: Allow non-root FUSE mounts (for rclone Dropbox mount)
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/sysctl.conf
+        regexp: '^vfs\.usermount='
+        line: 'vfs.usermount=1'
+      register: sysctl_usermount
+
+    - name: Apply vfs.usermount=1
+      become: true
+      ansible.builtin.command: sysctl vfs.usermount=1
+      when: sysctl_usermount.changed
+
+    - name: Load fusefs kernel module
+      become: true
+      ansible.builtin.shell: kldstat -qn fusefs || (kldload fusefs && echo loaded)
+      register: kld_fusefs
+      changed_when: "'loaded' in kld_fusefs.stdout"
+
+    - name: Dropbox mountpoint and state directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop: ["{{ home }}/Dropbox", "{{ home }}/.local/state"]
+
+    - name: Mount Dropbox at boot
+      ansible.builtin.cron:
+        name: rclone dropbox mount
+        special_time: reboot
+        job: "{{ rclone_job }}"
+
+    - name: Keep Rex's tailnet routing on after restarts
+      ansible.builtin.cron:
+        name: rex tailnet outbound
+        minute: "*/5"
+        job: "{{ home }}/.local/bin/rex-tailnet-outbound {{ rex_runtime_dir }}/server.sock >/dev/null 2>&1"
+
+    - name: Check if Dropbox Pi memory directories exist
+      ansible.builtin.stat:
+        path: "{{ home }}/Dropbox/pi/{{ item }}"
+      register: dropbox_pi_dirs
+      loop: [memory, private-memory]
+
+    - name: Link Pi memory directories to Dropbox (when mounted)
+      ansible.builtin.file:
+        src: "{{ home }}/Dropbox/pi/{{ item.item }}"
+        dest: "{{ home }}/.pi/agent/{{ item.item }}"
+        state: link
+      loop: "{{ dropbox_pi_dirs.results }}"
+      loop_control: { label: "{{ item.item }}" }
+      when: item.stat.exists and item.stat.isdir
+
+    - name: Read installed bun global packages
+      ansible.builtin.slurp:
+        src: "{{ home }}/.bun/install/global/package.json"
+      register: bun_global_pkg
+      failed_when: false
+      check_mode: false
+
+    - name: Find missing bun global packages
+      ansible.builtin.set_fact:
+        bun_missing: >-
+          {{ bun_packages | reject('in',
+             ((bun_global_pkg.content | b64decode | from_json).dependencies | default({})).keys() | list
+             if bun_global_pkg.content is defined else []) | list }}
+
+    - name: Install bun global packages
+      ansible.builtin.command: /usr/local/bin/bun add -g {{ bun_missing | map('quote') | join(' ') }}
+      when: bun_missing | length > 0
+
+    - name: Fish config directory
+      ansible.builtin.file:
+        path: "{{ home }}/.config/fish"
+        state: directory
+
+    - name: Add ~/.bun/bin and ~/.local/bin to fish PATH
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.config/fish/config.fish"
+        line: 'fish_add_path "$HOME/{{ item }}"'
+        create: true
+        mode: "0644"
+      loop: [".bun/bin", ".local/bin"]
+
+    - name: Node programs keep their command line, so Rex can resume them
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.config/fish/config.fish"
+        line: 'set -gx NODE_OPTIONS "--import=$HOME/.local/lib/node/keep-proctitle.mjs"'
