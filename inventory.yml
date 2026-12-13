@@ -37,6 +37,9 @@ all:
       ssh_keys:
         - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKHJft8aSMTPEFXVHVwUuLdmKwq0Ic6s54OzyjbeQzv /Users/benjuntilla/.ssh/id_ed25519
 
+      extra_packages:
+        - devel/py-awscli2
+
       image_packages:
         - emulators/qemu
         - ports-mgmt/pkg
@@ -46,7 +49,8 @@ all:
 
     # Any other explicitly installed package from prune_repos is removed, unless
     # it's in the host's image_packages.
-    packages:
+    packages: "{{ common_packages + (extra_packages | default([])) }}"
+    common_packages:
       - audio/alsa-lib
       - audio/linux-rl9-alsa-lib
       - base/FreeBSD-set-devel
@@ -63,7 +67,7 @@ all:
       - editors/emacs
       - editors/helix
       - editors/vim
-      - emulators/linux_base-rl9   # Linux binaries in ~/.local (aws CLI v2, terminal-browser)
+      - emulators/linux_base-rl9   # Linux binaries in ~/.local (terminal-browser)
       - filesystems/zfstools
       - graphics/linux-rl9-dri
       - lang/bun
