@@ -54,6 +54,8 @@ all:
       - audio/alsa-lib
       - audio/linux-rl9-alsa-lib
       - base/FreeBSD-set-devel
+      - devel/bazel-buildtools   # buildifier, for propengine's Bazel lint
+      - devel/buildkite-cli
       - devel/cmake
       - devel/emacs-lsp-booster
       - devel/gh
@@ -87,6 +89,7 @@ all:
       - shells/bash
       - shells/fish
       - superlogical/rex
+      - sysutils/ansible   # runs this playbook from the box itself
       - sysutils/bottom
       - sysutils/coreutils
       - sysutils/fd
@@ -163,6 +166,7 @@ all:
       - .config/emacs/init.el
       - .config/emacs/config.org
       - .config/emacs/templates
+      - .config/fish/conf.d/buildkite-cli.fish
 
     signing:
       name: Ben Juntilla
