@@ -28,7 +28,7 @@ all:
       user: ben
       home: /home/ben
       hostname: rex-ovh-gb
-      arc_max: "2147483648"   # 2 GiB of 12 GiB RAM
+      arc_max: "1073741824"   # 1 GiB of 12 GiB RAM
 
       zfs_root: zroot/data    # the image's only pool
       rex_state_dir: /var/db/rex
@@ -120,6 +120,7 @@ all:
       tailscaled_enable: "NO"   # Rex runs its own Tailscale node (rex_flags)
       rex_enable: "YES"
       rex_flags: --tailscale
+      rex_env: "GOMEMLIMIT=512MiB GOGC=50 MALLOC_CONF=dirty_decay_ms:1000,muzzy_decay_ms:1000"
       rex_user: "{{ user }}"
       rex_group: "{{ user }}"
       rex_state_dir: "{{ rex_state_dir }}"
@@ -149,14 +150,10 @@ all:
       - .pi/agent/pi-vcc-config.json
       - .pi/agent/agents/reader.md
       - .pi/agent/agents/writer.md
-      - .pi/agent/agents/support/opencode-console-subagent.ts
       - .pi/agent/extensions/ask-timeout.ts
       - .pi/agent/extensions/discord-inbound.ts
       - .pi/agent/extensions/multipass-router.ts
       - .pi/agent/extensions/reload-runtime.ts
-      - .pi/agent/extensions/schedule-status.ts
-      - .pi/agent/extensions/schedule-transcript.ts
-      - .pi/agent/extensions/subagent/config.json
       - .pi/agent/skills/artifact-preview
       - .local/bin/rex-preview
       - .local/bin/rex-tailnet-outbound

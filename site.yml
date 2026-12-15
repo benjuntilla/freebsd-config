@@ -3,7 +3,7 @@
   vars:
     rclone_job: >-
       /usr/local/bin/rclone mount dropbox: {{ home }}/Dropbox
-      --vfs-cache-mode full --vfs-cache-max-age 8760h --daemon
+      --vfs-cache-mode full --vfs-cache-max-age 8760h --vfs-cache-max-size 2G --daemon
       --log-file {{ home }}/.local/state/rclone-mount.log --log-level NOTICE
 
   tasks:
@@ -105,6 +105,43 @@
         line: '{{ item.key }}="{{ item.value }}"'
       loop: "{{ loader_conf | dict2items }}"
       loop_control: { label: "{{ item.key }}" }
+
+    - name: Cap ZFS ARC in sysctl.conf
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/sysctl.conf
+        regexp: '^vfs\.zfs\.arc\.max='
+        line: "vfs.zfs.arc.max={{ arc_max }}"
+      register: sysctl_arc_max
+
+    - name: Apply vfs.zfs.arc.max
+      become: true
+      ansible.builtin.command: "sysctl vfs.zfs.arc.max={{ arc_max }}"
+      when: sysctl_arc_max.changed
+
+    - name: Enable daily /tmp cleanup in periodic.conf
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/periodic.conf
+        create: true
+        mode: "0644"
+        regexp: '^{{ item.key | regex_escape }}='
+        line: '{{ item.key }}="{{ item.value }}"'
+      loop:
+        - { key: daily_clean_tmps_enable, value: "YES" }
+        - { key: daily_clean_tmps_days, value: "3" }
+        - { key: daily_clean_tmps_verbose, value: "NO" }
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: Enable lz4 compression on zroot ROOT and tmp datasets
+      become: true
+      community.general.zfs:
+        name: "{{ item }}"
+        state: present
+        extra_zfs_properties:
+          compression: lz4
+      loop: [zroot/ROOT/default, zroot/tmp]
+      when: zfs_root.startswith('zroot/')
 
     - name: ZFS datasets
       become: true
@@ -311,12 +348,35 @@
         mode: "0644"
       loop: [".bun/bin", ".local/bin"]
 
-    - name: Node programs keep their command line, so Rex can resume them
+    - name: Node programs keep their command line and cap V8 heap, so Rex can resume them
       ansible.builtin.lineinfile:
         path: "{{ home }}/.config/fish/config.fish"
-        line: 'set -gx NODE_OPTIONS "--import=$HOME/.local/lib/node/keep-proctitle.mjs"'
+        regexp: '^set -gx NODE_OPTIONS '
+        line: 'set -gx NODE_OPTIONS "--max-old-space-size=1024 --import=$HOME/.local/lib/node/keep-proctitle.mjs"'
 
     - name: Emit OSC 52 on clipboard copy in Rex remote sessions
       ansible.builtin.lineinfile:
         path: "{{ home }}/.config/fish/config.fish"
         line: "set -gx PI_CLIPBOARD_OSC52 1"
+
+    - name: Do not inherit Rex server memory limits into interactive/child shells
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.config/fish/config.fish"
+        line: "set -e GOMEMLIMIT GOGC MALLOC_CONF"
+
+    - name: Rex config directory
+      ansible.builtin.file:
+        path: "{{ home }}/.config/rex"
+        state: directory
+
+    - name: Allow Rex to resume btm across restarts
+      ansible.builtin.blockinfile:
+        path: "{{ home }}/.config/rex/init.lua"
+        create: true
+        mode: "0644"
+        marker: "-- {mark} ANSIBLE MANAGED: btm resume"
+        block: |
+          rex.set("resume.trust.btm", {
+            command = { "btm" },
+            detect = true,
+          })
