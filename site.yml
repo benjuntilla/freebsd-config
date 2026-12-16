@@ -436,20 +436,3 @@
       ansible.builtin.lineinfile:
         path: "{{ home }}/.config/fish/config.fish"
         line: "set -e GOMEMLIMIT GOGC MALLOC_CONF"
-
-    - name: Rex config directory
-      ansible.builtin.file:
-        path: "{{ home }}/.config/rex"
-        state: directory
-
-    - name: Allow Rex to resume btm across restarts
-      ansible.builtin.blockinfile:
-        path: "{{ home }}/.config/rex/init.lua"
-        create: true
-        mode: "0644"
-        marker: "-- {mark} ANSIBLE MANAGED: btm resume"
-        block: |
-          rex.set("resume.trust.btm", {
-            command = { "btm" },
-            detect = true,
-          })

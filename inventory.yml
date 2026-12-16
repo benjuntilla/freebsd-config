@@ -164,6 +164,8 @@ all:
       - .config/emacs/config.org
       - .config/emacs/templates
       - .config/fish/conf.d/buildkite-cli.fish
+      - .config/rex/init.lua
+      - .config/rex/addons
 
     signing:
       name: Ben Juntilla
