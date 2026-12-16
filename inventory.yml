@@ -114,6 +114,7 @@ all:
 
     rc_conf:
       hostname: "{{ hostname }}"
+      syslogd_flags: "-ss"
       zfs_enable: "YES"
       linux_enable: "YES"
       kld_list: fusefs

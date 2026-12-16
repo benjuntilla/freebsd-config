@@ -436,3 +436,9 @@
       ansible.builtin.lineinfile:
         path: "{{ home }}/.config/fish/config.fish"
         line: "set -e GOMEMLIMIT GOGC MALLOC_CONF"
+
+    - name: Prevent headless CLI tools from auto-spawning orphan dbus-daemon processes
+      ansible.builtin.lineinfile:
+        path: "{{ home }}/.config/fish/config.fish"
+        regexp: '^set -gx DBUS_SESSION_BUS_ADDRESS '
+        line: 'set -gx DBUS_SESSION_BUS_ADDRESS "unix:path=/dev/null"'
