@@ -1,0 +1,26 @@
+From 2bdde76281130e8d2c4579f289179da44782cf85 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] linux(4): accept EPOLLOUT on inotify, timerfd and epoll descriptors (PR 300076)
+
+--- a/sys/compat/linux/linux_event.c
++++ b/sys/compat/linux/linux_event.c
+@@ -323,6 +323,20 @@ linux_epoll_ctl(struct thread *td, struct linux_epoll_ctl_args *args)
+ 	ciargs.changelist = kev;
+ 
+ 	if (args->op != LINUX_EPOLL_CTL_DEL) {
++		switch (fp->f_type) {
++		case DTYPE_INOTIFY:
++		case DTYPE_TIMERFD:
++		case DTYPE_KQUEUE:
++			/*
++			 * Linux accepts interests in readiness these
++			 * descriptors cannot report; they only ever
++			 * report read readiness.
++			 */
++			le.events &= ~LINUX_EPOLL_EVWR;
++			break;
++		default:
++			break;
++		}
+ 		error = epoll_to_kevent(td, args->fd, &le, kev, &nchanges);
+ 		if (error != 0)
+ 			goto leave0;

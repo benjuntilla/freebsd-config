@@ -27,6 +27,66 @@
         name: "{{ packages }}"
         state: present
 
+    - name: Check whether Linuxulator epoll_ctl accepts EPOLLOUT on inotify (FreeBSD PR 300076)
+      ansible.builtin.script: files/check-linux-inotify-epoll.py
+      register: linux_inotify_epoll
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Patch and rebuild linux64.ko/linux.ko for FreeBSD PR 300076 (commit 2bdde7628113)
+      become: true
+      when: linux_inotify_epoll.rc != 0
+      block:
+        - name: Copy FreeBSD PR 300076 patch to /tmp
+          ansible.builtin.copy:
+            src: files/linux-event-epollout.patch
+            dest: /tmp/linux-event-epollout.patch
+            mode: "0644"
+
+        - name: Install FreeBSD-src-sys for kernel module build
+          community.general.pkgng:
+            name: FreeBSD-src-sys
+            state: present
+
+        - name: Apply PR 300076 patch, build and install linux64.ko and linux.ko
+          ansible.builtin.shell: |
+            set -eu
+            if ! grep -q 'case DTYPE_INOTIFY:' /usr/src/sys/compat/linux/linux_event.c; then
+              patch -d /usr/src -p1 < /tmp/linux-event-epollout.patch
+            fi
+            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src
+            mkdir -p /tmp/linux-kmod-build/GENERIC /tmp/linux-kmod-src
+            ln -s /usr/src/sys /tmp/linux-kmod-src/sys
+            ln -s /usr/include /tmp/linux-kmod-src/include
+            (cd /usr/src/sys/amd64/conf && config -d /tmp/linux-kmod-build/GENERIC GENERIC)
+            for mod in linux64 linux; do
+              mkdir -p "/tmp/linux-kmod-build/usr/src/sys/modules/$mod"
+              MAKEOBJDIRPREFIX=/tmp/linux-kmod-build make -j"$(sysctl -n hw.ncpu)" -C "/usr/src/sys/modules/$mod" \
+                SYSDIR=/usr/src/sys KERNBUILDDIR=/tmp/linux-kmod-build/GENERIC SRCTOP=/tmp/linux-kmod-src WITH_CTF=0
+              [ -f "/boot/kernel/${mod}.ko.orig" ] || cp -p "/boot/kernel/${mod}.ko" "/boot/kernel/${mod}.ko.orig"
+              install -m 0444 -o root -g wheel "/tmp/linux-kmod-build/usr/src/sys/modules/${mod}/${mod}.ko" "/boot/kernel/${mod}.ko"
+            done
+            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src /tmp/linux-event-epollout.patch
+            if ! ps -ax -o emul | grep -q 'Linux'; then
+              kldunload linux64 && kldload linux64
+              kldunload linux && kldload linux
+              echo "RELOADED"
+            else
+              echo "INSTALLED_NEEDS_RELOAD"
+            fi
+          register: linux_kmod_rebuild
+
+        - name: Remove FreeBSD-src-sys after module build
+          ansible.builtin.shell: pkg delete -y FreeBSD-src-sys && rm -rf /usr/src/sys /var/cache/pkg/FreeBSD-src-sys*
+
+        - name: Remind to reload linux64.ko if Linux processes were running
+          ansible.builtin.debug:
+            msg: >-
+              Patched linux64.ko/linux.ko installed, but Linux processes are running.
+              Stop Linux binaries and run `doas kldunload linux64 && doas kldload linux64` (or reboot).
+          when: "'INSTALLED_NEEDS_RELOAD' in (linux_kmod_rebuild.stdout | default(''))"
+
     - name: Keep Rex up to date
       become: true
       community.general.pkgng:
@@ -118,6 +178,19 @@
       become: true
       ansible.builtin.command: "sysctl vfs.zfs.arc.max={{ arc_max }}"
       when: sysctl_arc_max.changed
+
+    - name: Disable core dumps in sysctl.conf (prevents multi-GB node.core files)
+      become: true
+      ansible.builtin.lineinfile:
+        path: /etc/sysctl.conf
+        regexp: '^kern\.coredump='
+        line: "kern.coredump=0"
+      register: sysctl_coredump
+
+    - name: Apply kern.coredump=0
+      become: true
+      ansible.builtin.command: sysctl kern.coredump=0
+      when: sysctl_coredump.changed
 
     - name: Enable daily /tmp cleanup in periodic.conf
       become: true
