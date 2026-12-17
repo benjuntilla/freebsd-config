@@ -1,0 +1,101 @@
+#!/bin/sh
+#
+# PROVIDE: linear_local_coding_worker
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+#
+# Runs Linear's local coding worker (Linux x86_64 binary via Linuxulator)
+# under daemon(8) with automatic restart on exit, matching the upstream
+# systemd user service behavior.
+
+. /etc/rc.subr
+
+name="linear_local_coding_worker"
+rcvar="linear_local_coding_worker_enable"
+
+load_rc_config "${name}"
+
+: "${linear_local_coding_worker_enable:=NO}"
+: "${linear_local_coding_worker_user:=ben}"
+
+_worker_user="${linear_local_coding_worker_user}"
+unset linear_local_coding_worker_user linear_local_coding_worker_flags
+
+pidfile="/var/run/${name}.pid"
+child_pidfile="/var/run/${name}.child.pid"
+command="/usr/sbin/daemon"
+
+start_precmd="linear_local_coding_worker_prestart"
+start_cmd="linear_local_coding_worker_start"
+stop_cmd="linear_local_coding_worker_stop"
+
+linear_local_coding_worker_resolve()
+{
+	local _pw
+	_pw="$(pw usershow "${_worker_user}" 2>/dev/null)" || {
+		echo "User ${_worker_user} does not exist." >&2
+		return 1
+	}
+	_worker_home="$(printf '%s\n' "${_pw}" | cut -d: -f9)"
+	_worker_shell="$(printf '%s\n' "${_pw}" | cut -d: -f10)"
+	_worker_bin="${_worker_home}/.local/share/linear-coding-worker/linear-local-coding-worker"
+}
+
+linear_local_coding_worker_prestart()
+{
+	linear_local_coding_worker_resolve || return 1
+	if [ ! -x "${_worker_bin}" ]; then
+		echo "Linear local coding worker binary not found: ${_worker_bin}" >&2
+		return 1
+	fi
+}
+
+linear_local_coding_worker_start()
+{
+	linear_local_coding_worker_resolve || return 1
+	echo "Starting ${name}."
+	/usr/sbin/daemon -f -R 5 -P "${pidfile}" -p "${child_pidfile}" \
+		-t "${name}" -u "${_worker_user}" \
+		/bin/sh -c '
+			export HOME="$1" USER="$2" LOGNAME="$2" SHELL="$3"
+			export PATH="$HOME/.local/bin:$HOME/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$HOME/bin"
+			export LINEAR_LOCAL_CODING_WORKER_SERVICE=1
+			export DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null"
+			unset XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME
+			if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -r "$HOME/.config/claude/oauth-token" ]; then
+				CLAUDE_CODE_OAUTH_TOKEN="$(tr -d " \t\r\n" < "$HOME/.config/claude/oauth-token")"
+				export CLAUDE_CODE_OAUTH_TOKEN
+			fi
+			cd "$HOME" || exit 1
+			exec "$4" start --no-tui
+		' linear-local-coding-worker \
+		"${_worker_home}" "${_worker_user}" "${_worker_shell}" "${_worker_bin}"
+}
+
+linear_local_coding_worker_stop()
+{
+	local _sup_pid _child_pid _i
+	_sup_pid="$(check_pidfile "${pidfile}" "${command}")"
+	if [ -z "${_sup_pid}" ]; then
+		echo "${name} is not running."
+		return 1
+	fi
+	_child_pid=""
+	[ -r "${child_pidfile}" ] && read -r _child_pid < "${child_pidfile}" 2>/dev/null
+	echo "Stopping ${name}."
+	kill -TERM "${_sup_pid}" 2>/dev/null || true
+	_i=0
+	while [ "${_i}" -lt 50 ]; do
+		kill -0 "${_sup_pid}" 2>/dev/null || break
+		sleep 0.1
+		_i=$((_i + 1))
+	done
+	if kill -0 "${_sup_pid}" 2>/dev/null; then
+		[ -n "${_child_pid}" ] && kill -KILL "${_child_pid}" 2>/dev/null || true
+		kill -KILL "${_sup_pid}" 2>/dev/null || true
+		wait_for_pids "${_sup_pid}"
+	fi
+	rm -f "${pidfile}" "${child_pidfile}"
+}
+
+run_rc_command "$1"

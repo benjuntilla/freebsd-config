@@ -40,6 +40,10 @@ all:
       extra_packages:
         - devel/py-awscli2
 
+      extra_rc_conf:
+        linear_local_coding_worker_enable: "YES"
+        linear_local_coding_worker_user: "{{ user }}"
+
       image_packages:
         - emulators/qemu
         - ports-mgmt/pkg
@@ -111,6 +115,7 @@ all:
     bun_packages:
       - "@earendil-works/pi-coding-agent"
       - "@tobilu/qmd"
+      - "pi-acp"
 
     rc_conf:
       hostname: "{{ hostname }}"

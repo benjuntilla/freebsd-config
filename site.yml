@@ -154,8 +154,68 @@
       community.general.sysrc:
         name: "{{ item.key }}"
         value: "{{ item.value }}"
-      loop: "{{ rc_conf | dict2items }}"
+      loop: "{{ (rc_conf | combine(extra_rc_conf | default({}))) | dict2items }}"
       loop_control: { label: "{{ item.key }}" }
+
+    - name: Linear local coding worker rc.d service
+      become: true
+      ansible.builtin.copy:
+        src: etc/rc.d/linear_local_coding_worker
+        dest: /usr/local/etc/rc.d/linear_local_coding_worker
+        mode: "0555"
+
+    # Decoy file for the Linux worker binary's self-updater (not real systemd;
+    # FreeBSD rc.d + daemon(8) runs the worker). When this file matches what
+    # refreshAfterUpdate() expects byte-for-byte, the updater skips systemctl
+    # and exits so daemon(8) restarts the updated binary.
+    - name: Systemd user unit directory for linear-local-coding-worker auto-updates
+      ansible.builtin.file:
+        path: "{{ home }}/.config/systemd/user"
+        state: directory
+        mode: "0755"
+      when: (extra_rc_conf | default({})).linear_local_coding_worker_enable | default('NO') == 'YES'
+
+    - name: Seed systemd unit file for linear-local-coding-worker auto-updates
+      ansible.builtin.copy:
+        dest: "{{ home }}/.config/systemd/user/linear-local-coding-worker.service"
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Linear local coding worker
+          After=network-online.target
+          StartLimitIntervalSec=0
+
+          [Service]
+          ExecStart="{{ home }}/.local/share/linear-coding-worker/linear-local-coding-worker" start --no-tui
+          Environment=LINEAR_LOCAL_CODING_WORKER_SERVICE=1
+          WorkingDirectory=%h
+          Restart=on-failure
+          RestartSec=5
+          KillMode=process
+
+          [Install]
+          WantedBy=default.target
+      when: (extra_rc_conf | default({})).linear_local_coding_worker_enable | default('NO') == 'YES'
+
+    - name: Directories for pi-acp-linear HTTP MCP bridge
+      ansible.builtin.file:
+        path: "{{ home }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - .local/bin
+        - .local/lib/pi-acp-linear/bin
+
+    - name: Install pi-acp-linear HTTP MCP bridge for Linear local coding worker
+      ansible.builtin.copy:
+        src: "files/pi-acp-linear/{{ item.src }}"
+        dest: "{{ home }}/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: pi-acp-linear, dest: .local/bin/pi-acp-linear, mode: "0755" }
+        - { src: bin-pi, dest: .local/lib/pi-acp-linear/bin/pi, mode: "0755" }
+        - { src: mcp-bridge-ext.ts, dest: .local/lib/pi-acp-linear/mcp-bridge-ext.ts, mode: "0644" }
+      loop_control: { label: "{{ item.dest }}" }
 
     - name: loader.conf
       become: true

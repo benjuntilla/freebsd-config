@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import * as readline from "node:readline";
+
+const home = process.env.HOME || homedir();
+const SHIM_BIN = join(home, ".local/lib/pi-acp-linear/bin");
+const PI_ACP = join(home, ".bun/bin/pi-acp");
+
+const tmpDir = mkdtempSync(join(tmpdir(), "pi-acp-linear-"));
+const mcpFile = join(tmpDir, "mcp-servers.json");
+writeFileSync(mcpFile, "[]", { mode: 0o600 });
+
+const cleanup = () => {
+  try {
+    rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
+};
+
+const child = spawn(PI_ACP, process.argv.slice(2), {
+  stdio: ["pipe", "pipe", "inherit"],
+  env: {
+    ...process.env,
+    PATH: `${SHIM_BIN}:${process.env.PATH ?? ""}`,
+    PI_ACP_MCP_SERVERS_FILE: mcpFile,
+  },
+});
+
+const initIds = new Set();
+
+const inRl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+inRl.on("line", (line) => {
+  try {
+    const msg = JSON.parse(line);
+    if (msg && msg.method === "initialize" && msg.id !== undefined) {
+      initIds.add(msg.id);
+    } else if (
+      msg &&
+      (msg.method === "session/new" || msg.method === "session/load") &&
+      msg.params
+    ) {
+      const servers = Array.isArray(msg.params.mcpServers) ? msg.params.mcpServers : [];
+      writeFileSync(mcpFile, JSON.stringify(servers), { mode: 0o600 });
+    }
+  } catch {}
+  child.stdin.write(`${line}\n`);
+});
+inRl.on("close", () => {
+  child.stdin.end();
+});
+
+const outRl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+outRl.on("line", (line) => {
+  let out = line;
+  try {
+    const msg = JSON.parse(line);
+    if (msg && msg.id !== undefined && initIds.has(msg.id) && msg.result) {
+      initIds.delete(msg.id);
+      msg.result.agentCapabilities ??= {};
+      msg.result.agentCapabilities.mcpCapabilities = {
+        ...(msg.result.agentCapabilities.mcpCapabilities ?? {}),
+        http: true,
+      };
+      out = JSON.stringify(msg);
+    }
+  } catch {}
+  process.stdout.write(`${out}\n`);
+});
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    child.kill(sig);
+  });
+}
+
+child.on("exit", (code, signal) => {
+  cleanup();
+  if (signal) process.kill(process.pid, signal);
+  process.exit(code ?? 0);
+});
