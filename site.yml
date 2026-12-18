@@ -34,26 +34,39 @@
       failed_when: false
       check_mode: false
 
-    - name: Patch and rebuild linux64.ko/linux.ko for FreeBSD PR 300076 (commit 2bdde7628113)
+    - name: Check whether Linuxulator epoll_pwait preserves signal mask (FreeBSD PR 298878)
+      ansible.builtin.script: files/check-linux-epoll-pwait-sigmask.py
+      register: linux_epoll_pwait_sigmask
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Patch and rebuild linux64.ko/linux.ko for Linuxulator epoll fixes (PR 300076, PR 298878)
       become: true
-      when: linux_inotify_epoll.rc != 0
+      when: linux_inotify_epoll.rc != 0 or linux_epoll_pwait_sigmask.rc != 0
       block:
-        - name: Copy FreeBSD PR 300076 patch to /tmp
+        - name: Copy Linuxulator epoll patches to /tmp
           ansible.builtin.copy:
-            src: files/linux-event-epollout.patch
-            dest: /tmp/linux-event-epollout.patch
+            src: "files/{{ item }}"
+            dest: "/tmp/{{ item }}"
             mode: "0644"
+          loop:
+            - linux-event-epollout.patch
+            - linux-event-epoll-pwait-sigmask.patch
 
         - name: Install FreeBSD-src-sys for kernel module build
           community.general.pkgng:
             name: FreeBSD-src-sys
             state: present
 
-        - name: Apply PR 300076 patch, build and install linux64.ko and linux.ko
+        - name: Apply Linuxulator epoll patches, build and install linux64.ko and linux.ko
           ansible.builtin.shell: |
             set -eu
             if ! grep -q 'case DTYPE_INOTIFY:' /usr/src/sys/compat/linux/linux_event.c; then
               patch -d /usr/src -p1 < /tmp/linux-event-epollout.patch
+            fi
+            if ! grep -q 'ast_sched(td, TDA_PSELECT);' /usr/src/sys/compat/linux/linux_event.c; then
+              patch -d /usr/src -p1 < /tmp/linux-event-epoll-pwait-sigmask.patch
             fi
             rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src
             mkdir -p /tmp/linux-kmod-build/GENERIC /tmp/linux-kmod-src
@@ -67,7 +80,7 @@
               [ -f "/boot/kernel/${mod}.ko.orig" ] || cp -p "/boot/kernel/${mod}.ko" "/boot/kernel/${mod}.ko.orig"
               install -m 0444 -o root -g wheel "/tmp/linux-kmod-build/usr/src/sys/modules/${mod}/${mod}.ko" "/boot/kernel/${mod}.ko"
             done
-            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src /tmp/linux-event-epollout.patch
+            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src /tmp/linux-event-epollout.patch /tmp/linux-event-epoll-pwait-sigmask.patch
             if ! ps -ax -o emul | grep -q 'Linux'; then
               kldunload linux64 && kldload linux64
               kldunload linux && kldload linux
