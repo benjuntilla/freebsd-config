@@ -40,11 +40,22 @@ function flattenModelOptions(configOptions) {
   return changed;
 }
 
+// pi-acp ends every settled turn with an italic stats chunk
+// (`*◷ 1.5s · ↯ 23.1tok/s · ⇡ 50.3k ⇣ 26*`) tagged `_meta.pi.event === "turn_stats"`.
+// Linear renders it in the comment, so drop it. The worker never reads that _meta.
+function isTurnStats(msg) {
+  return (
+    msg?.method === "session/update" &&
+    msg?.params?.update?._meta?.pi?.event === "turn_stats"
+  );
+}
+
 const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
 rl.on("line", (line) => {
   let out = line;
   try {
     const msg = JSON.parse(line);
+    if (isTurnStats(msg)) return;
     if (
       flattenModelOptions(msg?.result?.configOptions) ||
       flattenModelOptions(msg?.params?.update?.configOptions)
