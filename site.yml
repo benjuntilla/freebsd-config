@@ -197,26 +197,6 @@
           WantedBy=default.target
       when: (extra_rc_conf | default({})).linear_local_coding_worker_enable | default('NO') == 'YES'
 
-    - name: Directories for pi-acp-linear HTTP MCP bridge
-      ansible.builtin.file:
-        path: "{{ home }}/{{ item }}"
-        state: directory
-        mode: "0755"
-      loop:
-        - .local/bin
-        - .local/lib/pi-acp-linear/bin
-
-    - name: Install pi-acp-linear HTTP MCP bridge for Linear local coding worker
-      ansible.builtin.copy:
-        src: "files/pi-acp-linear/{{ item.src }}"
-        dest: "{{ home }}/{{ item.dest }}"
-        mode: "{{ item.mode }}"
-      loop:
-        - { src: pi-acp-linear, dest: .local/bin/pi-acp-linear, mode: "0755" }
-        - { src: bin-pi, dest: .local/lib/pi-acp-linear/bin/pi, mode: "0755" }
-        - { src: mcp-bridge-ext.ts, dest: .local/lib/pi-acp-linear/mcp-bridge-ext.ts, mode: "0644" }
-      loop_control: { label: "{{ item.dest }}" }
-
     - name: loader.conf
       become: true
       ansible.builtin.lineinfile:
@@ -351,6 +331,12 @@
         dest: "{{ home }}/{{ item }}"
         state: link
       loop: "{{ guix_links }}"
+
+    - name: Install pi-acp-linear wrapper (flattens provider prefixes for Linear's model picker)
+      ansible.builtin.copy:
+        src: files/pi-acp-linear
+        dest: "{{ home }}/.local/bin/pi-acp-linear"
+        mode: "0755"
 
     - name: Rex routes this machine's tailnet connections
       ansible.builtin.command: "{{ home }}/.local/bin/rex-tailnet-outbound {{ rex_runtime_dir }}/server.sock"

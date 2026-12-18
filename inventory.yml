@@ -115,7 +115,7 @@ all:
     bun_packages:
       - "@earendil-works/pi-coding-agent"
       - "@tobilu/qmd"
-      - "pi-acp"
+      - "@wenzewoo/pi-acp"
 
     rc_conf:
       hostname: "{{ hostname }}"
