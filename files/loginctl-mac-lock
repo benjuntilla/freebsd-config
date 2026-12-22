@@ -1,0 +1,32 @@
+#!/compat/linux/usr/bin/python3 -I
+"""Stand-in for systemd's loginctl that reports the Mac's screen lock state, which the Mac's wireme answers
+(wireme install --answer screen-lock=.../macos-screen-lock ...).
+
+Claude Code takes spoken requests on a /voice call only when it can tell that the computer is unlocked. This server has
+no screen, so what counts is the Mac that the microphone belongs to. If the Mac doesn't answer, this fails, and Claude
+Code refuses spoken requests.
+
+Claude Code runs `loginctl show-session auto --property=LockedHint --property=State --property=Type`, and only from
+/usr/bin and the like, so this is installed as root in /compat/linux/usr/bin, where only Linux programs see it. It
+believes LockedHint=no only on a desktop that is known to keep it right, so ~/.local/bin/claude sets
+XDG_CURRENT_DESKTOP=ubuntu:GNOME.
+"""
+import os
+import socket
+import sys
+
+if sys.argv[1:2] != ["show-session"]:
+    sys.exit("loginctl: this stand-in only supports show-session")
+try:
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        s.connect(os.path.expanduser("~/.local/state/wireme/ask-4713"))
+        s.sendall(b"screen-lock\n")
+        state = s.makefile().read().strip()
+except OSError as e:
+    sys.exit(f"loginctl: can't reach the Mac: {e}")
+if state not in ("locked", "unlocked"):
+    sys.exit("loginctl: the Mac didn't say whether it is locked")
+print("Type=wayland")  # a session with a screen; systemd has no name for the Mac's
+print("State=active")
+print("LockedHint=" + ("yes" if state == "locked" else "no"))

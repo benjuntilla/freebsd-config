@@ -59,6 +59,10 @@ all:
     common_packages:
       - audio/alsa-lib
       - audio/linux-rl9-alsa-lib
+      - audio/linux-rl9-alsa-plugins-pulseaudio   # Claude Code voice calls over wireme
+      - audio/linux-rl9-opus   # needed by the PulseAudio plugin, missing from its dependencies
+      - audio/linux-rl9-pulseaudio-utils   # parec, for arecord
+      - audio/pulseaudio   # wireme
       - base/FreeBSD-set-devel
       - devel/bazel-buildtools   # buildifier, for propengine's Bazel lint
       - devel/buildkite-cli
@@ -163,6 +167,7 @@ all:
       - .pi/agent/extensions/multipass-router.ts
       - .pi/agent/extensions/reload-runtime.ts
       - .pi/agent/skills/artifact-preview
+      - .local/bin/arecord   # records from the Mac, for Claude Code dictation
       - .local/bin/rex-preview
       - .local/bin/rex-tailnet-outbound
       - .local/bin/ssh-keygen-forwarded
