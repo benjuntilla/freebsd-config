@@ -83,7 +83,6 @@ all:
       - lang/python311
       - lang/rust
       - lang/zig   # builds libghostty-vt, nicereads' test-only terminal
-      - misc/claude-code
       - multimedia/ffmpeg
       - net/rclone
       - net/rsync
@@ -103,6 +102,7 @@ all:
       - sysutils/lsof
       - sysutils/tmux
       - textproc/jq
+      - textproc/ripgrep
       - textproc/sd
       - textproc/tree-sitter-grammars
       - www/amfora

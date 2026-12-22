@@ -1,0 +1,30 @@
+#!/bin/sh
+# Claude Code: official self-updating Linux build, run through FreeBSD's Linuxulator.
+# The updater adds versions under ~/.local/share/claude/versions and leaves this script alone, so run the newest one.
+# With a wrapper here the updater also stops deleting old versions (~320 MB each), so keep only the newest three.
+# To reinstall: npm pack @anthropic-ai/claude-code-linux-x64, extract it, then run `package/claude install latest`.
+#
+# Loads the long-lived setup-token from ~/.config/claude/oauth-token when no token is set.
+# Needed because `entire brain distill` runs `claude` through the entire CLI, which strips CLAUDE_CODE_OAUTH_TOKEN.
+# In a terminal, a `claude auth login` sign-in is used instead once there is one: voice calls need a renewable login.
+f="$HOME/.config/claude/oauth-token"
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -r "$f" ] &&
+	! { [ -t 0 ] && [ -t 1 ] && [ -s "$HOME/.claude/.credentials.json" ]; }; then
+	CLAUDE_CODE_OAUTH_TOKEN=$(tr -d " \t\r\n" < "$f"); export CLAUDE_CODE_OAUTH_TOKEN
+fi
+# Voice calls and dictation use the Mac's microphone and speakers, through wireme, which runs on the Mac.
+if [ -t 0 ] && [ -t 1 ]; then
+	# Spoken requests run only while the Mac is unlocked. Claude Code reads that from loginctl (freebsd-config's
+	# files/loginctl-mac-lock) and believes "unlocked" only on a desktop that it knows. This is Ubuntu's name for
+	# GNOME; with plain GNOME, xdg-open would use GNOME's own opener instead of $BROWSER.
+	export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-ubuntu:GNOME}"
+fi
+versions="$HOME/.local/share/claude/versions"
+all=$(ls "$versions" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV)
+latest=$(echo "$all" | head -n 1)
+if [ -z "$latest" ]; then
+	echo "claude: no version installed in $versions" >&2
+	exit 127
+fi
+echo "$all" | tail -n +4 | while read -r old; do rm -f "${versions:?}/${old:?}"; done
+exec "$versions/$latest" "$@"

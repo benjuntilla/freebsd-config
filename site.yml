@@ -351,6 +351,12 @@
         dest: "{{ home }}/.local/bin/pi-acp-linear"
         mode: "0755"
 
+    - name: Install claude wrapper (runs the newest version of the self-updating Linux build)
+      ansible.builtin.copy:
+        src: files/claude
+        dest: "{{ home }}/.local/bin/claude"
+        mode: "0755"
+
     - name: Rex routes this machine's tailnet connections
       ansible.builtin.command: "{{ home }}/.local/bin/rex-tailnet-outbound {{ rex_runtime_dir }}/server.sock"
       register: rex_outbound
