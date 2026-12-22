@@ -43,6 +43,8 @@ all:
       extra_rc_conf:
         linear_local_coding_worker_enable: "YES"
         linear_local_coding_worker_user: "{{ user }}"
+        ntpd_enable: "YES"   # the OVH image leaves time sync off
+        ntpd_sync_on_start: "YES"
 
       image_packages:
         - emulators/qemu
