@@ -1,0 +1,100 @@
+Subject: [PATCH] linux(4): support O_TMPFILE | O_EXCL in open and openat
+
+The flag was ignored, so the open failed with EISDIR. Claude Code's /voice call helper needs it: it loads its
+audio library from an unnamed file. O_TMPFILE without O_EXCL still fails as before, because such a file may be
+given a name later with linkat, which isn't supported.
+
+--- a/sys/compat/linux/linux_file.h
++++ b/sys/compat/linux/linux_file.h
+@@ -98,6 +98,8 @@
+ #define	LINUX_O_NOATIME		001000000
+ #define	LINUX_O_CLOEXEC		002000000
+ #define	LINUX_O_PATH		010000000
++#define	__LINUX_O_TMPFILE	020000000
++#define	LINUX_O_TMPFILE		(__LINUX_O_TMPFILE | LINUX_O_DIRECTORY)
+ 
+ #define	LINUX_F_DUPFD		0
+ #define	LINUX_F_GETFD		1
+--- a/sys/compat/linux/linux_file.c
++++ b/sys/compat/linux/linux_file.c
+@@ -34,6 +34,7 @@
+ #include <sys/filedesc.h>
+ #include <sys/inotify.h>
+ #include <sys/lock.h>
++#include <sys/malloc.h>
+ #include <sys/mman.h>
+ #include <sys/selinfo.h>
+ #include <sys/pipe.h>
+@@ -152,6 +153,60 @@ linux_common_openflags(int l_flags)
+ 		bsd_flags |= O_PATH;
+ 	/* XXX LINUX_O_NOATIME: unable to be easily implemented. */
+ 	return (bsd_flags);
++}
++
++/*
++ * O_TMPFILE | O_EXCL: open an unnamed file in the directory "path" that can
++ * never be given a name.  Create a file with a random name and unlink it.
++ */
++static int
++linux_open_tmpfile(struct thread *td, int dirfd, const char *path, int l_flags,
++    int mode, enum uio_seg seg)
++{
++	char *name;
++	size_t len;
++	uint32_t r[4];
++	int bsd_flags, error, fd, tries;
++
++	if ((l_flags & LINUX_O_ACCMODE) == LINUX_O_RDONLY)
++		return (EINVAL);
++	name = malloc(MAXPATHLEN, M_TEMP, M_WAITOK);
++	if (seg == UIO_USERSPACE)
++		error = copyinstr(path, name, MAXPATHLEN, &len);
++	else
++		error = copystr(path, name, MAXPATHLEN, &len);
++	if (error != 0)
++		goto out;
++	len--;
++	if (len == 0) {
++		error = ENOENT;
++		goto out;
++	}
++	if (len + sizeof("/.tmpfile.") + 32 > MAXPATHLEN) {
++		error = ENAMETOOLONG;
++		goto out;
++	}
++	bsd_flags = linux_common_openflags(l_flags & ~LINUX_O_TMPFILE) |
++	    O_CREAT | O_EXCL | O_NOFOLLOW;
++	tries = 0;
++	do {
++		arc4random_buf(r, sizeof(r));
++		snprintf(name + len, MAXPATHLEN - len,
++		    "/.tmpfile.%08x%08x%08x%08x", r[0], r[1], r[2], r[3]);
++		error = kern_openat(td, dirfd, name, UIO_SYSSPACE, bsd_flags,
++		    mode);
++	} while (error == EEXIST && ++tries < 10);
++	if (error != 0)
++		goto out;
++	fd = td->td_retval[0];
++	error = kern_funlinkat(td, dirfd, name, fd, UIO_SYSSPACE, 0, 0);
++	if (error != 0)
++		(void)kern_close(td, fd);
++	else
++		td->td_retval[0] = fd;
++out:
++	free(name, M_TEMP);
++	return (error);
+ }
+ 
+ static int
+@@ -162,6 +217,11 @@ linux_common_open(struct thread *td, int dirfd, const 
+ 	struct file *fp;
+ 	int fd;
+ 	int bsd_flags, error;
++
++	if ((l_flags & LINUX_O_TMPFILE) == LINUX_O_TMPFILE &&
++	    (l_flags & LINUX_O_EXCL) != 0)
++		return (linux_open_tmpfile(td, dirfd, path, l_flags, mode,
++		    seg));
+ 
+ 	bsd_flags = linux_common_openflags(l_flags);
+ 	error = kern_openat(td, dirfd, path, seg, bsd_flags, mode);

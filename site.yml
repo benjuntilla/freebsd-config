@@ -41,11 +41,28 @@
       failed_when: false
       check_mode: false
 
-    - name: Patch and rebuild linux64.ko/linux.ko for Linuxulator epoll fixes (PR 300076, PR 298878)
+    # /proc/self/fd is a link to /dev/fd, which only has 0-2 without fdescfs. nodup makes opening an entry reopen the file.
+    - name: Mount fdescfs on /dev/fd
       become: true
-      when: linux_inotify_epoll.rc != 0 or linux_epoll_pwait_sigmask.rc != 0
+      ansible.posix.mount:
+        path: /dev/fd
+        src: fdesc
+        fstype: fdescfs
+        opts: rw,late,nodup
+        state: mounted
+
+    - name: Check whether Linuxulator supports O_TMPFILE | O_EXCL (Claude Code's /voice call)
+      ansible.builtin.script: files/check-linux-tmpfile.py
+      register: linux_tmpfile
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Patch and rebuild linux64.ko/linux.ko for Linuxulator epoll fixes (PR 300076, PR 298878) and O_TMPFILE
+      become: true
+      when: linux_inotify_epoll.rc != 0 or linux_epoll_pwait_sigmask.rc != 0 or linux_tmpfile.rc == 1
       block:
-        - name: Copy Linuxulator epoll patches to /tmp
+        - name: Copy Linuxulator patches to /tmp
           ansible.builtin.copy:
             src: "files/{{ item }}"
             dest: "/tmp/{{ item }}"
@@ -53,13 +70,14 @@
           loop:
             - linux-event-epollout.patch
             - linux-event-epoll-pwait-sigmask.patch
+            - linux-file-tmpfile.patch
 
         - name: Install FreeBSD-src-sys for kernel module build
           community.general.pkgng:
             name: FreeBSD-src-sys
             state: present
 
-        - name: Apply Linuxulator epoll patches, build and install linux64.ko and linux.ko
+        - name: Apply Linuxulator patches, build and install linux64.ko and linux.ko
           ansible.builtin.shell: |
             set -eu
             if ! grep -q 'case DTYPE_INOTIFY:' /usr/src/sys/compat/linux/linux_event.c; then
@@ -67,6 +85,9 @@
             fi
             if ! grep -q 'ast_sched(td, TDA_PSELECT);' /usr/src/sys/compat/linux/linux_event.c; then
               patch -d /usr/src -p1 < /tmp/linux-event-epoll-pwait-sigmask.patch
+            fi
+            if ! grep -q 'linux_open_tmpfile' /usr/src/sys/compat/linux/linux_file.c; then
+              patch -d /usr/src -p1 < /tmp/linux-file-tmpfile.patch
             fi
             rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src
             mkdir -p /tmp/linux-kmod-build/GENERIC /tmp/linux-kmod-src
@@ -80,7 +101,7 @@
               [ -f "/boot/kernel/${mod}.ko.orig" ] || cp -p "/boot/kernel/${mod}.ko" "/boot/kernel/${mod}.ko.orig"
               install -m 0444 -o root -g wheel "/tmp/linux-kmod-build/usr/src/sys/modules/${mod}/${mod}.ko" "/boot/kernel/${mod}.ko"
             done
-            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src /tmp/linux-event-epollout.patch /tmp/linux-event-epoll-pwait-sigmask.patch
+            rm -rf /tmp/linux-kmod-build /tmp/linux-kmod-src /tmp/linux-event-epollout.patch /tmp/linux-event-epoll-pwait-sigmask.patch /tmp/linux-file-tmpfile.patch
             if ! ps -ax -o emul | grep -q 'Linux'; then
               kldunload linux64 && kldload linux64
               kldunload linux && kldload linux
