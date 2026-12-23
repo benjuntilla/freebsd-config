@@ -379,7 +379,7 @@
         mode: "0755"
 
     - name: Point Linux programs' sound at wireme
-      ansible.builtin.copy:
+      ansible.builtin.template:
         src: files/asoundrc
         dest: "{{ home }}/.asoundrc"
         mode: "0644"

@@ -1,10 +1,10 @@
 # Linux programs (Claude Code's /voice call) use the Mac's microphone and speakers through PulseAudio.
-# wireme offers it on this port, and runs on the Mac. Without it there is no audio device.
+# wireme offers it on this socket, which other users can't reach, and runs on the Mac. Without it there is no audio device.
 pcm.!default {
 	type pulse
-	server "tcp:127.0.0.1:4713"
+	server "unix:{{ home }}/.local/state/wireme/sound-4713"
 }
 ctl.!default {
 	type pulse
-	server "tcp:127.0.0.1:4713"
+	server "unix:{{ home }}/.local/state/wireme/sound-4713"
 }
